@@ -1,0 +1,90 @@
+{
+  "id": "iw4x",
+  "name": "IW4x (Modern Warfare 2)",
+  "category": "game",
+  "group": "call-of-duty",
+  "game": "iw4x",
+  "tags": ["iw4x", "mw2", "call-of-duty", "wine", "fps", "multiplayer"],
+  "capabilities": ["console", "files", "logs", "environment", "allocations", "sftp", "backups", "schedules"],
+  "image": "ghcr.io/hivedevelopment/hivepanel-wine:latest",
+  "working_dir": "/home/container",
+  "shell": "sh",
+  "entrypoint": [],
+  "environment": {
+    "TZ": "UTC",
+    "HOME": "/home/container",
+    "WINEPREFIX": "/home/container/.wine",
+    "WINEDEBUG": "-all",
+    "WINEDLLOVERRIDES": "mscoree,mshtml=",
+    "SERVER_PORT": "{{allocation.port}}",
+    "SERVER_CONFIG": "{{server_config}}",
+    "MOD_DIR": "{{mod_dir}}"
+  },
+  "mounts": [{"source": "instance", "target": "/home/container"}],
+  "startup": "sh iw4x-start.sh",
+  "variables": {"server_config": "server.cfg", "mod_dir": ""},
+  "variables_schema": [
+    {
+      "name": "server_config",
+      "type": "string",
+      "default": "server.cfg",
+      "required": true,
+      "description": "Configuration filename inside userraw (or your mod directory). Edit userraw/server.cfg for hostname, passwords, player limit and map rotation."
+    },
+    {
+      "name": "mod_dir",
+      "type": "string",
+      "default": "",
+      "required": false,
+      "description": "Optional relative mod folder, for example mods/bots. Leave empty for an unmodded server. Upload your Steam MW2 Multiplayer main/ and zone/ folders before starting."
+    }
+  ],
+  "install": [
+    {
+      "type": "download",
+      "with": {
+        "url": "https://github.com/iw4x/iw4x-rawfiles/releases/download/v0.3.7/release.zip",
+        "target": "iw4x-rawfiles.zip"
+      }
+    },
+    {"type": "extract", "with": {"source": "iw4x-rawfiles.zip", "target": "."}},
+    {"type": "delete", "with": {"target": "iw4x-rawfiles.zip"}},
+    {
+      "type": "download",
+      "with": {
+        "url": "https://github.com/iw4x/iw4x-client/releases/download/r5510/iw4x.dll",
+        "target": "iw4x.dll"
+      }
+    },
+    {
+      "type": "download",
+      "with": {
+        "url": "https://github.com/iw4x/iw4x-client/releases/download/r5510/sentry-crash.exe",
+        "target": "sentry-crash.exe"
+      }
+    },
+    {
+      "type": "download",
+      "with": {
+        "url": "https://github.com/iw4x/iw4x-client/releases/download/r5510/sentry-wer.dll",
+        "target": "sentry-wer.dll"
+      }
+    },
+    {
+      "type": "write_file",
+      "with": {
+        "target": "userraw/server.cfg",
+        "content": "// HivePanel IW4x dedicated match server\n// Edit this file before starting. Reinstalling the comb resets it.\nset sv_hostname \"A HivePanel IW4x Server\"\nset sv_maxclients 18\nset g_password \"\"\n// Set a strong RCON password to enable remote administration.\nset rcon_password \"\"\nset g_log \"games_mp.log\"\nset g_logsync 1\nset sv_mapRotation \"gametype war map mp_afghan gametype war map mp_highrise gametype war map mp_rust gametype war map mp_terminal\"\n"
+      }
+    },
+    {
+      "type": "write_file",
+      "with": {
+        "target": "iw4x-start.sh",
+        "content": "#!/bin/sh\nset -eu\ncd /home/container\ncase \"${SERVER_PORT:-}\" in ''|*[!0-9]*) echo 'A numeric Cell allocation port is required.' >&2; exit 1;; esac\nif [ \"$SERVER_PORT\" -lt 1024 ] || [ \"$SERVER_PORT\" -gt 65535 ]; then echo 'Use a Cell allocation between 1024 and 65535.' >&2; exit 1; fi\ncase \"${SERVER_CONFIG:-}\" in ''|*[!a-zA-Z0-9_.-]*|*..*) echo 'Use a configuration filename without directory components.' >&2; exit 1;; esac\ncase \"${MOD_DIR:-}\" in /*|*..*|*[!a-zA-Z0-9_./-]*) echo 'Use a relative mod directory inside the Cell.' >&2; exit 1;; esac\nif [ ! -d main ] || [ ! -d zone ]; then\n  echo 'Upload main/ and zone/ from your Steam MW2 (2009) Multiplayer installation to the Cell root using SFTP, then start again. Include any DLC assets needed by your maps.' >&2\n  exit 1\nfi\n[ -f iw4x.exe ] && [ -f iw4x.dll ] || { echo 'IW4x files are missing. Reinstall this comb.' >&2; exit 1; }\nmkdir -p \"$WINEPREFIX\"\nexec xvfb-run -a wine iw4x.exe -dedicated -stdout +set fs_game \"${MOD_DIR:-}\" +set sv_lanonly 0 +set net_ip 0.0.0.0 +set net_port \"$SERVER_PORT\" +exec \"$SERVER_CONFIG\" +set logfile 1 +set party_enable 0 +map_rotate\n"
+      }
+    }
+  ],
+  "stop": {"command": "quit", "timeout": 30, "signal": "SIGINT"},
+  "recommended_resources": {"memory_mb": 1024, "disk_mb": 20480, "cpu_percent": 200}
+}

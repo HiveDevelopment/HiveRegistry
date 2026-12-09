@@ -8,7 +8,7 @@
   "capabilities": ["console", "files", "logs", "environment", "allocations", "sftp", "backups", "schedules"],
   "image": "ghcr.io/hivedevelopment/hivepanel-wine:latest",
   "working_dir": "/home/container",
-  "shell": "sh",
+  "shell": "bash",
   "entrypoint": [],
   "environment": {
     "TZ": "UTC",
@@ -21,7 +21,7 @@
     "MOD_DIR": "{{mod_dir}}"
   },
   "mounts": [{"source": "instance", "target": "/home/container"}],
-  "startup": "sh iw4x-start.sh",
+  "startup": "bash iw4x-start.sh",
   "variables": {"server_config": "server.cfg", "mod_dir": ""},
   "variables_schema": [
     {

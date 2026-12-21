@@ -6,7 +6,7 @@ import { authorizeWrapped } from './wrapped-enrollment.js';
 export async function wrappedRoutes(app: FastifyInstance) {
   app.post<{ Body: { cell?: string; name?: string; action?: string } }>('/', async (request, reply) => {
     const partner = process.env.WRAPPED_PARTNER_TOKEN;
-    if (process.env.WRAPPED_ENABLED !== 'true' || !partner) return reply.code(503).send({ message: 'Wrapped is unavailable' });
+    if (process.env.WRAPPED_ENABLED !== 'true' || !partner) return reply.code(503).send({ code: 'WRAPPED_DISABLED', message: 'Wrapped is unavailable' });
     const token = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1] ?? '';
     const hash = createHash('sha256').update(token).digest();
     const { cell, name, action } = request.body ?? {};
@@ -15,8 +15,8 @@ export async function wrappedRoutes(app: FastifyInstance) {
     if (action === 'register' && (typeof name !== 'string' || name.length < 2 || name.length > 48)) return reply.code(422).send({ message: 'Invalid server name' });
     try {
       const status = authorizeWrapped(token, request.ip, cell.toLowerCase(), action!);
-      if (status !== 200) return reply.code(status).send({ message: 'Wrapped installation or quota unavailable' });
-    } catch { return reply.code(503).send({ message: 'Wrapped enrollment storage unavailable' }); }
+      if (status !== 200) return reply.code(status).send({ code: status === 429 ? 'WRAPPED_QUOTA' : status === 503 ? 'WRAPPED_STORAGE' : 'WRAPPED_ENROLLMENT', message: 'Wrapped installation or quota unavailable' });
+    } catch { request.log.error({ action }, 'Wrapped enrollment storage unavailable'); return reply.code(503).send({ code: 'WRAPPED_STORAGE', message: 'Wrapped enrollment storage unavailable' }); }
     const external = createHash('sha256').update(hash).update(cell.toLowerCase()).digest('hex');
     let path = '/v1/host/servers/ext:' + external;
     let method = 'POST';
@@ -31,10 +31,26 @@ export async function wrappedRoutes(app: FastifyInstance) {
       default: return reply.code(422).send({ message: 'Invalid action' });
     }
     try {
-      const response = await fetch('https://wrapped.gg' + path, { method, body, headers: { Authorization: `Bearer ${partner}`, 'Content-Type': 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15000) });
-      const data = await response.json();
+      const response = await fetch('https://wrapped.gg' + path, { method, body, headers: { Authorization: `Bearer ${partner}`, 'Content-Type': 'application/json', Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+      const contentType = response.headers.get('content-type') ?? '';
+      const challenge = response.headers.get('cf-mitigated') === 'challenge';
+      const diagnostic = { action, upstreamStatus: response.status, contentType, ray: response.headers.get('cf-ray') };
       reply.header('Cache-Control', 'no-store');
+      if (challenge || (response.status >= 300 && response.status < 400) || !/application\/(?:[\w.+-]+\+)?json\b/i.test(contentType)) {
+        request.log.warn(diagnostic, 'Unexpected Wrapped upstream response');
+        await response.body?.cancel().catch(() => undefined);
+        return reply.code(502).send({ code: challenge ? 'WRAPPED_UPSTREAM_CHALLENGE' : 'WRAPPED_UPSTREAM_RESPONSE', message: 'Wrapped service unavailable' });
+      }
+      const data = await response.json();
+      if (!response.ok) {
+        request.log.warn(diagnostic, 'Wrapped upstream rejected request');
+        return reply.code(response.status).send({ code: 'WRAPPED_UPSTREAM_REJECTED', message: 'Wrapped service rejected the request' });
+      }
       return reply.code(response.status).send(data);
-    } catch { return reply.code(502).send({ message: 'Wrapped service unavailable' }); }
+    } catch (error) {
+      const kind = error instanceof Error ? error.name : 'UnknownError';
+      request.log.warn({ action, kind }, 'Wrapped upstream request failed');
+      return reply.code(502).send({ code: 'WRAPPED_UPSTREAM_CONNECTION', message: 'Wrapped service unavailable' });
+    }
   });
 }
